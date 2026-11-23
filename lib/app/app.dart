@@ -11,6 +11,7 @@ import 'package:path/path.dart' as p;
 import '../features/annotations/editor_controller.dart';
 import '../features/document/app_document.dart';
 import '../features/document/local_repository.dart';
+import '../features/document/library_folders.dart';
 import '../features/export/pdfium_pdf_exporter.dart';
 import '../features/pdf_viewer/pdf_engine.dart';
 import '../features/pdf_viewer/render_service.dart';
@@ -57,6 +58,8 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
   EditorController? _editor;
   RenderService? _renders;
   List<AppDocument> _recent = [];
+  LibraryFolders _folders = LibraryFolders();
+  String? _selectedFolder;
   bool _busy = false;
   String _busyText = 'Preparing your document…';
   bool _ready = false;
@@ -72,9 +75,31 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
   Future<void> _loadRecent() async {
     try {
       final documents = await widget.repository.recent();
-      if (mounted) setState(() { _recent = documents; _libraryError = null; _ready = true; });
+      if (!mounted) return;
+      _recent = documents;
+      final folders = await widget.repository.loadFolders();
+      if (mounted) setState(() {
+        _recent = documents; _folders = folders; _libraryError = null; _ready = true;
+        if (_selectedFolder != '' && !folders.folders.containsKey(_selectedFolder)) _selectedFolder = null;
+      });
     } catch (error) {
-      if (mounted) setState(() { _libraryError = '$error'; _ready = true; });
+      if (mounted) setState(() { _libraryError = '$error'; _ready = true; _selectedFolder = null; });
+    }
+  }
+
+  Future<void> _changeFolders(LibraryFolders folders) async {
+    if (_busy) return;
+    setState(() { _busy = true; _busyText = 'Saving folders…'; });
+    try {
+      await widget.repository.saveFolders(folders);
+      if (mounted) setState(() {
+        _folders = folders;
+        if (_selectedFolder != '' && !folders.folders.containsKey(_selectedFolder)) _selectedFolder = null;
+      });
+    } catch (error) {
+      _message('Could not save folders. Your previous organization was kept. $error');
+    } finally {
+      if (mounted) setState(() { _busy = false; _busyText = 'Preparing your document…'; });
     }
   }
 
@@ -145,6 +170,11 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
       // Commit the initial metadata before making this document editable.
       document.modifiedAt = DateTime.now();
       await widget.repository.save(document.toJson());
+      if (loaded == null && _selectedFolder != null && _selectedFolder!.isNotEmpty) {
+        final folders = _folders.move(id, _selectedFolder);
+        await widget.repository.saveFolders(folders);
+        _folders = folders;
+      }
     } catch (_) { await handle.close(); rethrow; }
     if (!mounted) { await handle.close(); return; }
     final oldEditor = _editor;
@@ -269,6 +299,8 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
           onExport: Platform.isWindows || Platform.isMacOS || Platform.isLinux ? _export : null,
           onBackup: Platform.isWindows || Platform.isMacOS || Platform.isLinux ? _backup : null)
       else LibraryScreen(documents: _recent, loading: !_ready,
+        folders: _folders, selectedFolder: _selectedFolder,
+        onSelectFolder: (id) => setState(() => _selectedFolder = id), onFoldersChanged: _changeFolders,
         error: _libraryError, onOpen: _pick, onSample: _sample,
         onRecent: _openRecent, onRetry: _loadRecent),
       if (_busy) Positioned.fill(child: ColoredBox(color: paper.withValues(alpha: .76),

@@ -76,6 +76,13 @@ haptics still require a Windows build and Surface hardware validation.
 
 ## Use
 
+Organize the main page with **New folder**. Choose a folder to see its documents,
+or use **All documents** and **Unfiled**. Each document's folder button moves it
+to a topic folder or back to Unfiled. Folder menus let you rename or delete folders;
+deleting a folder keeps its PDFs and notes. Newly imported PDFs go into the selected
+folder; importing a PDF already in the library preserves its existing folder.
+Folders and assignments save locally, separately from handwriting.
+
 Open a PDF or choose **Try the practice document**. Pen and left mouse drag draw. Touch never
 creates ink: one finger pans and two fingers zoom. Select Hand to pan with a mouse.
 The eraser removes whole strokes; one eraser gesture is one undo step.
@@ -377,7 +384,7 @@ This is the first working-slice implementation, **not the complete MVP**.
    stylus/platform adaptation based on actual device profiling.
 6. Validate mobile file-provider behavior, orientation changes, accessibility, and native builds.
 
-Cloud accounts, sync, OCR, lasso, and notebook hierarchy remain outside this slice.
+Cloud accounts, sync, OCR, lasso, and nested notebook hierarchy remain outside this slice.
 
 Dependency API references: [pdfrx](https://pub.dev/packages/pdfrx),
 [file_selector](https://pub.dev/packages/file_selector),

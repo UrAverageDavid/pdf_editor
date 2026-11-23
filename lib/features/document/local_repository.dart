@@ -7,6 +7,7 @@ import 'package:file_selector/file_selector.dart';
 import 'package:path/path.dart' as p;
 
 import 'app_document.dart';
+import 'library_folders.dart';
 
 /// Owns imported PDF snapshots and append-only generations of annotation JSON.
 /// A generation is flushed and renamed before older generations are collected.
@@ -15,6 +16,24 @@ class LocalRepository implements AnnotationRepository {
   final Directory root;
 
   String pdfPath(String id) => p.join(root.path, id, 'source.pdf');
+
+  Future<LibraryFolders> loadFolders() async {
+    final directory = Directory(p.join(root.path, 'folders'));
+    if (!await directory.exists()) return LibraryFolders();
+    final generations = await _generations(directory);
+    // Surface damage instead of silently reverting a move or folder deletion.
+    if (generations.isEmpty) return LibraryFolders();
+    return LibraryFolders.fromJson(await Isolate.run(() => _readEnvelope(generations.first.path)));
+  }
+
+  Future<void> saveFolders(LibraryFolders folders) async {
+    final directory = p.join(root.path, 'folders');
+    final snapshot = folders.toJson();
+    LibraryFolders.fromJson(snapshot);
+    await Isolate.run(() => _writeSnapshot(directory, snapshot, (data) {
+      LibraryFolders.fromJson(data);
+    }));
+  }
 
   Future<String> importPdf(XFile picked) async {
     await root.create(recursive: true);
@@ -114,7 +133,16 @@ Map<String, dynamic> _readEnvelope(String path) {
 Future<void> _writeGeneration(String root, Map<String, dynamic> snapshot) async {
   final id = snapshot['id'] as String;
   if (!RegExp(r'^[0-9a-f]{64}$').hasMatch(id)) throw ArgumentError('Invalid document ID');
-  final directory = Directory(p.join(root, id));
+  await _writeSnapshot(p.join(root, id), snapshot, (data) {
+    if (AppDocument.fromJson(data, '').id != id) {
+      throw const FormatException('Document identity mismatch');
+    }
+  });
+}
+
+Future<void> _writeSnapshot(String path, Map<String, dynamic> snapshot,
+    void Function(Map<String, dynamic>) validate) async {
+  final directory = Directory(path);
   await directory.create(recursive: true);
   final previous = await _generations(directory);
   final now = DateTime.now().microsecondsSinceEpoch;
@@ -138,8 +166,7 @@ Future<void> _writeGeneration(String root, Map<String, dynamic> snapshot) async 
   var kept = 0;
   for (final file in previous) {
     try {
-      final valid = AppDocument.fromJson(_readEnvelope(file.path), '');
-      if (valid.id != id) continue;
+      validate(_readEnvelope(file.path));
       if (++kept > 2) await file.delete();
     } on FormatException { continue;
     } on TypeError { continue;
