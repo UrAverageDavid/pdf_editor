@@ -1,6 +1,6 @@
 """Generate deterministic PDF fixtures without external libraries.
 
-The default document is bundled. --pages 327 produces a large manual-test PDF.
+The default document is a repository test fixture. --pages 327 produces a large manual-test PDF.
 """
 import argparse
 from pathlib import Path
@@ -72,7 +72,7 @@ def make_pdf(count):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('--pages', type=int, default=3)
-    parser.add_argument('--output', default='assets/welcome.pdf')
+    parser.add_argument('--output', default='test/fixtures/document.pdf')
     args = parser.parse_args()
     if args.pages < 1:
         parser.error('--pages must be positive')

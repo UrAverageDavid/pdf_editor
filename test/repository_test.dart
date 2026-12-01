@@ -74,7 +74,7 @@ void main() {
 
   test('imports identical bytes under one ID without modifying the source', () async {
     final source = File('${temp.path}/original.pdf');
-    final bytes = await File('assets/welcome.pdf').readAsBytes();
+    final bytes = await File('test/fixtures/document.pdf').readAsBytes();
     await source.writeAsBytes(bytes);
     final id = await repository.importPdf(XFile(source.path));
     final again = await repository.importPdf(XFile(source.path));
@@ -115,7 +115,7 @@ void main() {
   });
 
   test('writing area and ink reopen from disk without altering the PDF', () async {
-    final source = File('assets/welcome.pdf');
+    final source = File('test/fixtures/document.pdf');
     final bytes = await source.readAsBytes();
     final id = await repository.importPdf(XFile(source.path));
     final document = sampleDocument(id: id);

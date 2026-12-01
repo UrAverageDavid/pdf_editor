@@ -7,14 +7,13 @@ import 'folder_controls.dart';
 
 class LibraryScreen extends StatelessWidget {
   const LibraryScreen({super.key, required this.documents, required this.loading,
-    required this.error, required this.onOpen, required this.onSample,
+    required this.error, required this.onOpen,
     required this.onRecent, required this.onRetry, required this.folders,
     required this.selectedFolder, required this.onSelectFolder, required this.onFoldersChanged});
   final List<AppDocument> documents;
   final bool loading;
   final String? error;
   final VoidCallback onOpen;
-  final VoidCallback onSample;
   final void Function(AppDocument) onRecent;
   final VoidCallback onRetry;
   final LibraryFolders folders;
@@ -39,39 +38,14 @@ class LibraryScreen extends StatelessWidget {
             color: Colors.white.withValues(alpha: .65), borderRadius: BorderRadius.circular(10)),
             child: const Row(children: [Icon(Icons.auto_stories_outlined, size: 20),
               SizedBox(width: 12), Expanded(child: Text('My documents', style: TextStyle(fontWeight: FontWeight.w600)))])),
-          const Spacer(),
-          const Icon(Icons.lock_outline_rounded, size: 19, color: Color(0xff777e75)),
-          const SizedBox(height: 10),
-          const Text('A quiet place for your ideas.', style: TextStyle(fontSize: 13, height: 1.6)),
-          const SizedBox(height: 6),
-          const Text('Saved on this device.', style: TextStyle(fontSize: 12, color: Color(0xff777e75))),
-          const SizedBox(height: 24), const Text('PROTOTYPE  /  0.1',
-            style: TextStyle(fontSize: 10, letterSpacing: 1.6, color: Color(0xff777e75))),
         ])),
       Expanded(child: CustomScrollView(slivers: [
         SliverPadding(padding: EdgeInsets.fromLTRB(wide ? 56 : 24, 32, wide ? 56 : 24, 0),
           sliver: SliverToBoxAdapter(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             if (!wide) ...[const Brand(), const SizedBox(height: 38)],
-            Row(children: [const Expanded(child: Text('YOUR WORKSPACE',
-              style: TextStyle(fontSize: 11, letterSpacing: 2, color: Color(0xff737a70)))),
-              Container(padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
-                decoration: BoxDecoration(border: Border.all(color: const Color(0xffd9ded1)),
-                  borderRadius: BorderRadius.circular(24)),
-                child: const Row(children: [Icon(Icons.circle, color: Color(0xff718b56), size: 6),
-                  SizedBox(width: 7), Text('Local & private', style: TextStyle(fontSize: 11))]))]),
-            const SizedBox(height: 36),
-            Text('A little room\nto think.', style: TextStyle(fontSize: wide ? 58 : 43,
-              height: 1.08, letterSpacing: -2, fontWeight: FontWeight.w500)),
-            const SizedBox(height: 20),
-            const Text('Your PDFs. Your handwriting.\nPick up where your thoughts left off.',
-              style: TextStyle(fontSize: 16, height: 1.7, color: Color(0xff72776f))),
-            const SizedBox(height: 30),
-            Wrap(spacing: 14, runSpacing: 12, crossAxisAlignment: WrapCrossAlignment.center, children: [
-              FilledButton.icon(onPressed: onOpen, icon: const Icon(Icons.add, size: 20), label: const Text('Open a PDF')),
-              TextButton.icon(onPressed: onSample, icon: const Icon(Icons.draw_outlined, size: 18),
-                label: const Text('Try the practice document')),
-            ]),
-            const SizedBox(height: 48),
+            FilledButton.icon(onPressed: onOpen, icon: const Icon(Icons.add, size: 20),
+              label: const Text('Open a PDF')),
+            const SizedBox(height: 24),
             const Divider(), const SizedBox(height: 26),
             if (!loading && error == null) FolderControls(folders: folders, documents: documents,
               selectedFolder: selectedFolder, onSelect: onSelectFolder, onChanged: onFoldersChanged),
@@ -93,10 +67,10 @@ class LibraryScreen extends StatelessWidget {
                 borderRadius: BorderRadius.circular(14)),
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 const Icon(Icons.note_add_outlined, color: Color(0xff8a9383)), const SizedBox(height: 16),
-                Text(selectedFolder == null ? 'Your next idea starts with a page.' : 'No documents here yet.',
+                const Text('No documents here yet.',
                   style: const TextStyle(fontSize: 16)), const SizedBox(height: 8),
                 Text(selectedFolder == null
-                  ? 'Open a PDF or try the practice document.\nYour notes will be saved automatically.'
+                  ? 'Open a PDF to get started.'
                   : 'Open a new PDF here, or move documents using their folder menu in All documents.',
                   style: const TextStyle(height: 1.6, color: Color(0xff777e75))),
               ])),

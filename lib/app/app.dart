@@ -5,7 +5,6 @@ import 'dart:ui' show AppExitResponse;
 
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
 
 import '../features/annotations/editor_controller.dart';
@@ -129,19 +128,6 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
       debugPrint('Open failed: $error\n$stack');
       _message('Could not open this PDF. Your current notes are still available. $error');
     } finally { if (mounted) setState(() => _busy = false); }
-  }
-
-  Future<void> _sample() async {
-    if (_busy) return;
-    setState(() => _busy = true);
-    try {
-      final bytes = await rootBundle.load('assets/welcome.pdf');
-      final file = XFile.fromData(bytes.buffer.asUint8List(), name: 'A little room to think.pdf',
-        mimeType: 'application/pdf');
-      final id = await widget.repository.importPdf(file);
-      await _open(id, name: 'A little room to think.pdf', originalPath: 'Bundled sample');
-    } catch (error) { _message('Could not open the sample. $error'); }
-    finally { if (mounted) setState(() => _busy = false); }
   }
 
   Future<void> _openRecent(AppDocument document) async {
@@ -301,7 +287,7 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
       else LibraryScreen(documents: _recent, loading: !_ready,
         folders: _folders, selectedFolder: _selectedFolder,
         onSelectFolder: (id) => setState(() => _selectedFolder = id), onFoldersChanged: _changeFolders,
-        error: _libraryError, onOpen: _pick, onSample: _sample,
+        error: _libraryError, onOpen: _pick,
         onRecent: _openRecent, onRetry: _loadRecent),
       if (_busy) Positioned.fill(child: ColoredBox(color: paper.withValues(alpha: .76),
         child: Center(child: Column(mainAxisSize: MainAxisSize.min, children: [

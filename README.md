@@ -2,7 +2,7 @@
 
 A Flutter/Dart prototype based on [PDF_NOTES_APP_SPEC.md](PDF_NOTES_APP_SPEC.md).
 The implemented slice is **open PDF → draw → autosave → close → reopen with ink aligned**,
-with stroke erasing, undo/redo, navigation, and a practice document.
+with stroke erasing, undo/redo, and navigation.
 
 ## Run
 
@@ -54,7 +54,7 @@ haptics still require a Windows build and Surface hardware validation.
 ## Included
 
 - Minimal document library and recent documents.
-- Native PDF picker and bundled three-page practice PDF.
+- Native PDF picker.
 - Immutable imported PDF snapshots; annotations never rewrite a PDF.
 - Continuous document viewport with mixed page sizes and visible pages ±2 instantiated.
 - Prioritized render queue, 64 MiB LRU image cache, and a 2-million-pixel per-page limit.
@@ -83,7 +83,7 @@ deleting a folder keeps its PDFs and notes. Newly imported PDFs go into the sele
 folder; importing a PDF already in the library preserves its existing folder.
 Folders and assignments save locally, separately from handwriting.
 
-Open a PDF or choose **Try the practice document**. Pen and left mouse drag draw. Touch never
+Choose **Open a PDF**. Pen and left mouse drag draw. Touch never
 creates ink: one finger pans and two fingers zoom. Select Hand to pan with a mouse.
 The eraser removes whole strokes; one eraser gesture is one undo step.
 Autosave waits until one second after the last input, including movement during a
@@ -340,7 +340,7 @@ python3 tool/make_sample.py --pages 327 --output /tmp/papertrail-327.pdf
 
 On Windows, substitute a writable Windows path for `/tmp/papertrail-327.pdf`.
 Also test real scanned and complex lecture PDFs; the synthetic fixture is deliberately simple.
-The bundled sample can be regenerated with `python3 tool/make_sample.py`.
+The repository test fixture can be regenerated with `python3 tool/make_sample.py`.
 
 On a Surface Pro 11, verify rapid handwriting, palm rest, inverted eraser, touch gestures,
 immediate normal close after drawing, reopen alignment, long scrolling, and memory behavior.
