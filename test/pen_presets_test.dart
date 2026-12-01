@@ -14,6 +14,42 @@ import 'helpers.dart';
 
 void main() {
   final binding = _SemanticsRecordingBinding();
+  testWidgets('stabilization and prediction settings persist on a narrow screen', (tester) async {
+    tester.view.physicalSize = const Size(390, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final repository = MemoryRepository();
+    final editor = EditorController(sampleDocument(), repository);
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: Align(
+      alignment: Alignment.topCenter,
+      child: AnnotationToolbar(editor: editor, finishInput: () {})))));
+    await tester.tap(find.byKey(const ValueKey('pen-preset-fountain')));
+    await tester.pumpAndSettle();
+    final stabilization = find.byKey(const ValueKey('pen-stabilization'));
+    await tester.ensureVisible(stabilization);
+    await tester.tap(stabilization);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('High').last);
+    await tester.pumpAndSettle();
+    expect(editor.penStyle.stabilization, InkStabilization.high);
+    final prediction = find.byKey(const ValueKey('pen-prediction'));
+    await tester.ensureVisible(prediction);
+    await tester.tap(prediction);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Short (8 ms)').last);
+    await tester.pumpAndSettle();
+    expect(editor.penStyle.prediction, InkPrediction.short);
+    await tester.tap(find.byTooltip('Close pen settings'));
+    await tester.pumpAndSettle();
+    await editor.flush();
+    final restored = AppDocument.fromJson(repository.saves.last, '');
+    expect(restored.penPresets.first.style.stabilization, InkStabilization.high);
+    expect(restored.penPresets.first.style.prediction, InkPrediction.short);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+    editor.dispose();
+  });
   testWidgets(
     'preset hover and slider edits keep accessibility nodes connected',
     (tester) async {

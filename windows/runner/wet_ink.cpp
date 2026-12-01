@@ -29,9 +29,6 @@ const EncodableValue& Field(const EncodableMap& map, const char* key) {
 float Scalar(const EncodableMap& map, const char* key) {
   return static_cast<float>(Number(Field(map, key)));
 }
-double Alpha(double cutoff, double dt) {
-  return 1 / (1 + 1 / (2 * kPi * cutoff * dt));
-}
 }  // namespace
 
 WetInk::WetInk(HWND window, flutter::BinaryMessenger* messenger, NextFrame next_frame)
@@ -93,6 +90,20 @@ flutter::EncodableValue WetInk::Samples() const {
       EncodableValue(static_cast<double>((point.y - reference_y_) / reference_height_)),
       EncodableValue(static_cast<double>(point.pressure)),
       EncodableValue(static_cast<int64_t>(std::llround((point.time - first_time) * 1000000)))});
+  }
+  if (trace_enabled_) {
+    flutter::EncodableList raw;
+    const double origin = trace_.empty() ? 0 : trace_.front().time;
+    for (const auto& point : trace_) {
+      raw.emplace_back(flutter::EncodableList{
+        EncodableValue(static_cast<double>(point.x / dpr_)),
+        EncodableValue(static_cast<double>(point.y / dpr_)),
+        EncodableValue(static_cast<double>(point.pressure)),
+        EncodableValue(static_cast<int64_t>(std::llround((point.time - origin) * 1000000)))});
+    }
+    return EncodableValue(EncodableMap{
+      {EncodableValue("samples"), EncodableValue(std::move(result))},
+      {EncodableValue("raw"), EncodableValue(std::move(raw))}});
   }
   return EncodableValue(std::move(result));
 }
@@ -217,6 +228,15 @@ bool WetInk::Begin(const EncodableMap& args) {
   type_ = *type;
   sensitivity_ = std::clamp(Scalar(args, "pressure"), 0.0f, 1.0f);
   sharpness_ = std::clamp(Scalar(args, "sharpness"), 0.0f, 1.0f);
+  geometry_version_ = Scalar(args, "geometryVersion") >= 2 ? 2 : 1;
+  const auto* trace = std::get_if<bool>(&Field(args, "traceEnabled"));
+  trace_enabled_ = trace && *trace;
+  stabilization_ = static_cast<int>(std::clamp(Scalar(args, "stabilization"), 0.0f, 2.0f));
+  filter_.Reset(stabilization_);
+  geometry_type_ = type_ == "ball" ? ink::PenType::ball : type_ == "brush" ?
+    ink::PenType::brush : type_ == "highlighter" ? ink::PenType::highlighter : ink::PenType::fountain;
+  predictor_.SetHorizon(args.count(EncodableValue("predictionSeconds")) ?
+    Number(Field(args, "predictionSeconds")) : .015);
   if (!brush_ && FAILED(context_->CreateSolidColorBrush(color_, &brush_))) return false;
   brush_->SetColor(color_);
   if (!opacity_ && FAILED(composition_->CreateEffectGroup(&opacity_))) return false;
@@ -288,30 +308,11 @@ void WetInk::Append(Point point) {
     return;
   }
   const auto raw = point;
-  if (!points_.empty()) {
-    const auto previous = points_.back();
-    const double dt = std::clamp(point.time - raw_.time, 1.0 / 240, .05);
-    const double vx = (point.x - raw_.x) / dpr_ / dt;
-    const double vy = (point.y - raw_.y) / dpr_ / dt;
-    vx_ += (vx - vx_) * Alpha(1, dt);
-    vy_ += (vy - vy_) * Alpha(1, dt);
-    const double fast_alpha = Alpha(10, dt);
-    fast_vx_ += (vx - fast_vx_) * fast_alpha;
-    fast_vy_ += (vy - fast_vy_) * fast_alpha;
-    const double speed = std::max(std::hypot(vx_, vy_),
-        std::hypot(fast_vx_, fast_vy_) - 2 * fast_alpha / dt);
-    const double alpha = Alpha(1.5 + .04 * speed, dt);
-    point.x = previous.x + static_cast<float>((point.x - previous.x) * alpha);
-    point.y = previous.y + static_cast<float>((point.y - previous.y) * alpha);
-    const float distance = std::hypot(point.x - raw.x, point.y - raw.y);
-    if (distance > dpr_) {
-      point.x = raw.x + (point.x - raw.x) * dpr_ / distance;
-      point.y = raw.y + (point.y - raw.y) * dpr_ / distance;
-    }
-    point.pressure = previous.pressure + static_cast<float>(
-        (point.pressure - previous.pressure) * Alpha(8, dt));
-  }
-  raw_ = raw;
+  if (trace_enabled_) trace_.push_back(raw);
+  point = filter_.Add(point, dpr_);
+  distances_.push_back(points_.empty() ? 0 : distances_.back() +
+    std::hypot(static_cast<double>(point.x) - points_.back().x,
+      static_cast<double>(point.y) - points_.back().y));
   points_.push_back(point);
   prediction_ = predictor_.Add(raw, point.pressure, dpr_);
 }
@@ -342,6 +343,27 @@ void WetInk::Segment(ID2D1DeviceContext* context, const ink::StrokeView& points,
   if (type_ == "highlighter") {
     context->DrawLine(D2D1::Point2F(a.x, a.y), D2D1::Point2F(b.x, b.y),
         brush_.Get(), width_, stroke_style_.Get());
+    return;
+  }
+  if (geometry_version_ >= 2) {
+    const ink::Geometry geometry(points, distances_, points_.size(), width_,
+      sensitivity_, sharpness_, geometry_type_);
+    const auto ribbon = geometry.Segment(index);
+    auto position = [](ink::Vec2 p) { return D2D1::Point2F(static_cast<float>(p.x), static_cast<float>(p.y)); };
+    ComPtr<ID2D1PathGeometry> path;
+    ComPtr<ID2D1GeometrySink> sink;
+    if (FAILED(factory_->CreatePathGeometry(&path)) || FAILED(path->Open(&sink))) return;
+    sink->BeginFigure(position(ribbon.left.front()), D2D1_FIGURE_BEGIN_FILLED);
+    for (size_t i = 1; i < ribbon.left.size(); ++i) sink->AddLine(position(ribbon.left[i]));
+    const auto end_radius = static_cast<float>(ribbon.last_radius);
+    sink->AddArc(D2D1::ArcSegment(position(ribbon.right.back()),
+      D2D1::SizeF(end_radius, end_radius), 0, D2D1_SWEEP_DIRECTION_CLOCKWISE, D2D1_ARC_SIZE_SMALL));
+    for (size_t i = ribbon.right.size() - 1; i > 0; --i) sink->AddLine(position(ribbon.right[i - 1]));
+    const auto start_radius = static_cast<float>(ribbon.first_radius);
+    sink->AddArc(D2D1::ArcSegment(position(ribbon.left.front()),
+      D2D1::SizeF(start_radius, start_radius), 0, D2D1_SWEEP_DIRECTION_CLOCKWISE, D2D1_ARC_SIZE_SMALL));
+    sink->EndFigure(D2D1_FIGURE_END_CLOSED);
+    if (SUCCEEDED(sink->Close())) context->FillGeometry(path.Get(), brush_.Get());
     return;
   }
   const auto start = index == 1 ? D2D1::Point2F(a.x, a.y) :
@@ -381,9 +403,11 @@ bool WetInk::Paint() {
   // to the visual, so overlapping segments never darken within one highlight.
   context_->SetTarget(stable_.Get());
   context_->BeginDraw();
-  const size_t stable_end = type_ == "highlighter" ? points_.size() :
-      points_.size() > 12 ? points_.size() - 8 : 1;
   const ink::StrokeView confirmed(points_);
+  const ink::Geometry geometry(confirmed, distances_, points_.size(), width_,
+    sensitivity_, sharpness_, geometry_type_);
+  const size_t stable_end = type_ == "highlighter" ? points_.size() :
+      geometry_version_ >= 2 ? geometry.StableEnd() : points_.size() > 12 ? points_.size() - 8 : 1;
   while (next_segment_ < stable_end) Segment(context_.Get(), confirmed, next_segment_++);
   if (FAILED(context_->EndDraw())) return false;
   context_->SetTarget(nullptr);
@@ -401,7 +425,8 @@ bool WetInk::Paint() {
   const ink::StrokeView preview(points_, prediction_);
   if (preview.size() == 1) {
     const auto point = points_.front();
-    const float radius = Width(confirmed, 0) / 2;
+    const float radius = geometry_version_ >= 2 ?
+      static_cast<float>(geometry.Radius(geometry.BaseWidth(0), 0)) : Width(confirmed, 0) / 2;
     draw->FillEllipse(D2D1::Ellipse(D2D1::Point2F(point.x, point.y), radius, radius), brush_.Get());
   } else {
     for (size_t i = next_segment_; i < preview.size(); ++i) Segment(draw.Get(), preview, i);
@@ -429,6 +454,11 @@ void WetInk::ReadPoints(UINT32 pointer, bool ending) {
   }
   LARGE_INTEGER frequency{};
   QueryPerformanceFrequency(&frequency);
+  RECT device_rect{}, display_rect{};
+  const bool mapped = GetPointerDeviceRects(history.front().pointerInfo.sourceDevice,
+    &device_rect, &display_rect) != FALSE;
+  POINT client_origin{};
+  const bool have_origin = ClientToScreen(target_window_, &client_origin) != FALSE;
   // Windows returns newest first; preserve chronological order and skip the
   // overlapping history delivered by successive messages.
   for (auto it = history.rbegin(); it != history.rend(); ++it) {
@@ -441,12 +471,27 @@ void WetInk::ReadPoints(UINT32 pointer, bool ending) {
     last_sample_arrival_ = GetTickCount64();
     POINT position = info.ptPixelLocation;
     ScreenToClient(target_window_, &position);
+    ink::Vec2 precise{static_cast<double>(position.x), static_cast<double>(position.y)};
+    if (mapped && have_origin) {
+      const auto screen = ink::MapHimetric(
+        {static_cast<double>(info.ptHimetricLocation.x), static_cast<double>(info.ptHimetricLocation.y)},
+        {static_cast<double>(device_rect.left), static_cast<double>(device_rect.top),
+          static_cast<double>(device_rect.right), static_cast<double>(device_rect.bottom)},
+        {static_cast<double>(display_rect.left), static_cast<double>(display_rect.top),
+          static_cast<double>(display_rect.right), static_cast<double>(display_rect.bottom)});
+      // Some drivers omit/mis-map HIMETRIC. Retain pixel input when the two
+      // coordinate representations disagree beyond rounding error.
+      if (screen && std::abs(screen->x - info.ptPixelLocation.x) <= 2 &&
+          std::abs(screen->y - info.ptPixelLocation.y) <= 2) {
+        precise = {screen->x - client_origin.x, screen->y - client_origin.y};
+      }
+    }
     const double time = info.PerformanceCount ?
         static_cast<double>(info.PerformanceCount) / static_cast<double>(frequency.QuadPart) : info.dwTime / 1000.0;
     const float pressure = !(info.pointerFlags & POINTER_FLAG_INCONTACT) ?
         (points_.empty() ? .75f : points_.back().pressure) :
         (it->penMask & PEN_MASK_PRESSURE) ? std::clamp(static_cast<float>(it->pressure) / 1024.0f, .05f, 1.0f) : .75f;
-    const Point point{static_cast<float>(position.x), static_cast<float>(position.y), pressure, time};
+    const Point point{static_cast<float>(precise.x), static_cast<float>(precise.y), pressure, time};
     if (token_) { if (!frozen_) Append(point); }
     else if (pending_.size() < 4096) pending_.push_back(point);
   }
@@ -466,8 +511,10 @@ void WetInk::Clear() noexcept {
   clipped_ = false;
   surface_initialized_ = false;
   points_.clear();
+  distances_.clear();
+  trace_.clear();
   next_segment_ = 1;
-  vx_ = vy_ = fast_vx_ = fast_vy_ = 0;
+  filter_.Reset(stabilization_);
   if (root_ && visual_) root_->RemoveVisual(visual_.Get());
   visual_.Reset();
   opacity_.Reset();

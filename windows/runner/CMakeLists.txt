@@ -13,6 +13,8 @@ add_executable(${BINARY_NAME} WIN32
   "wet_ink.cpp"
   "ink_prediction.h"
   "ink_handoff.h"
+  "ink_geometry.h"
+  "ink_filter.h"
   "utils.cpp"
   "win32_window.cpp"
   "${FLUTTER_MANAGED_DIR}/generated_plugin_registrant.cc"

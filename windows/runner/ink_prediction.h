@@ -24,8 +24,13 @@ class Predictor {
   static constexpr unsigned kExpiryMs = 32;
 
   void Reset() { previous_.reset(); velocity_.reset(); }
+  void SetHorizon(double seconds) {
+    horizon_ = std::isfinite(seconds) ? std::clamp(seconds, 0.0, .015) : .015;
+    Reset();
+  }
 
   Prediction Add(const Point& raw, float filtered_pressure, float dpr) {
+    if (horizon_ == 0) { Reset(); return {}; }
     const auto previous = previous_;
     const auto previous_velocity = velocity_;
     previous_ = raw;
@@ -47,8 +52,8 @@ class Predictor {
             (speed * previous_speed), 0.0, 1.0);
     const double slowing = std::min(1.0, speed / previous_speed);
     const double change = std::hypot(velocity.x - previous_velocity->x,
-        velocity.y - previous_velocity->y) * .015 / (dt * std::max(speed, 100.0));
-    const double horizon = .015 * alignment * alignment * slowing * slowing / (1 + 2 * change);
+        velocity.y - previous_velocity->y) * horizon_ / (dt * std::max(speed, 100.0));
+    const double horizon = horizon_ * alignment * alignment * slowing * slowing / (1 + 2 * change);
     const double lead = std::min(24.0, speed * horizon);
     if (lead < .35) return {};
     const double duration = lead / speed;
@@ -64,6 +69,7 @@ class Predictor {
 
  private:
   struct Velocity { double x, y; };
+  double horizon_ = .015;
   std::optional<Point> previous_;
   std::optional<Velocity> velocity_;
 };

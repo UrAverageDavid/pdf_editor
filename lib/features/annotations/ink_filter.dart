@@ -2,6 +2,7 @@ import 'dart:math' as math;
 import 'dart:ui';
 
 import 'ink.dart';
+import 'pen_preset.dart';
 
 /// A speed-adaptive low-pass filter based on One Euro, in logical screen pixels.
 /// Slow handwriting is stabilized; fast strokes increase the cutoff to avoid
@@ -9,7 +10,12 @@ import 'ink.dart';
 /// direction changes lower the speed estimate. Only new samples are filtered,
 /// so previous ink never moves.
 class InkFilter {
-  static const double _maxPositionError = 1; // Logical screen pixels.
+  InkFilter({this.stabilization = InkStabilization.low});
+  InkStabilization stabilization;
+  double get _maxPositionError => switch (stabilization) {
+    InkStabilization.low => 1, InkStabilization.medium => 1.5,
+    InkStabilization.high => 2,
+  }; // Logical screen pixels, independent of zoom and device DPI.
 
   Offset? _raw;
   Offset _position = Offset.zero;
@@ -37,7 +43,14 @@ class InkFilter {
       _pressure = pressure;
     } else {
       // Drivers can report duplicate timestamps or resume after a long pause.
-      final dt = ((timeMicros - _time!) / 1000000).clamp(1 / 240, .05);
+      // Preserve real high-rate intervals. Invalid time starts a fresh motion
+      // estimate instead of inventing velocity from a reversed clock.
+      final elapsed = (timeMicros - _time!) / 1000000;
+      final dt = elapsed > 0 ? elapsed.clamp(.000001, .05) : 1 / 240;
+      if (elapsed <= 0 || elapsed > .05) {
+        _velocity = Offset.zero;
+        _fastVelocity = Offset.zero;
+      }
       final velocity = (position - _raw!) / dt;
       _velocity += (velocity - _velocity) * _alpha(1, dt);
       // The 1 Hz estimate rejects jitter but reacts slowly at starts/turns.
@@ -49,7 +62,11 @@ class InkFilter {
       final noiseSpeed = 2 * fastAlpha / dt;
       final speed = math.max(_velocity.distance,
         _fastVelocity.distance - noiseSpeed);
-      final cutoff = 1.5 + .04 * speed;
+      final strength = switch (stabilization) {
+        InkStabilization.low => 1.0, InkStabilization.medium => 1.6,
+        InkStabilization.high => 2.4,
+      };
+      final cutoff = (1.5 + .04 * speed) / strength;
       _position += (position - _position) * _alpha(cutoff, dt);
       // Temporal smoothing can cut across a fast loop before reaching its
       // extrema. Keep its displacement within the stationary noise allowance,

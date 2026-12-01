@@ -1,5 +1,15 @@
 enum PenType { fountain, ball, brush, highlighter }
 
+enum InkStabilization { low, medium, high }
+enum InkPrediction { off, short, standard }
+
+extension InkPredictionTiming on InkPrediction {
+  double get seconds => switch (this) {
+    InkPrediction.off => 0, InkPrediction.short => .008,
+    InkPrediction.standard => .015,
+  };
+}
+
 extension PenTypeLabel on PenType {
   double get minWidth => this == PenType.highlighter ? 6 : .1;
   double get maxWidth => this == PenType.highlighter ? 40 : 8;
@@ -17,15 +27,29 @@ class PenStyle {
     this.type = PenType.fountain,
     this.pressureSensitivity = .5,
     this.tipSharpness = .5,
+    this.stabilization = InkStabilization.low,
+    this.prediction = InkPrediction.standard,
+    this.geometryVersion = 2,
   });
   final PenType type;
   final double pressureSensitivity;
   final double tipSharpness;
+  final InkStabilization stabilization;
+  final InkPrediction prediction;
+  final int geometryVersion;
+
+  /// Old presets adopt the current renderer only when creating new strokes.
+  PenStyle get forNewStroke => PenStyle(type: type,
+    pressureSensitivity: pressureSensitivity, tipSharpness: tipSharpness,
+    stabilization: stabilization, prediction: prediction);
 
   Map<String, dynamic> toJson() => {
     'type': type.name,
     'pressureSensitivity': pressureSensitivity,
     'tipSharpness': tipSharpness,
+    'stabilization': stabilization.name,
+    'prediction': prediction.name,
+    'geometryVersion': geometryVersion,
   };
 
   factory PenStyle.fromJson(Map<String, dynamic> json) {
@@ -34,7 +58,14 @@ class PenStyle {
         .firstOrNull;
     final pressure = (json['pressureSensitivity'] as num).toDouble();
     final sharpness = (json['tipSharpness'] as num).toDouble();
+    final stabilization = InkStabilization.values.where((v) =>
+      v.name == (json['stabilization'] ?? 'low')).firstOrNull;
+    final prediction = InkPrediction.values.where((v) =>
+      v.name == (json['prediction'] ?? 'standard')).firstOrNull;
+    final version = json['geometryVersion'] ?? 1;
     if (type == null ||
+        stabilization == null || prediction == null ||
+        version is! int || (version != 1 && version != 2) ||
         !pressure.isFinite ||
         pressure < 0 ||
         pressure > 1 ||
@@ -47,6 +78,9 @@ class PenStyle {
       type: type,
       pressureSensitivity: pressure,
       tipSharpness: sharpness,
+      stabilization: stabilization,
+      prediction: prediction,
+      geometryVersion: version,
     );
   }
 }
@@ -122,7 +156,7 @@ class PenPreset {
       id: 'ball',
       name: 'Fine ball',
       width: .35,
-      style: PenStyle(type: PenType.ball, pressureSensitivity: .2),
+      style: PenStyle(type: PenType.ball, pressureSensitivity: 0),
     ),
     PenPreset(
       id: 'brush',

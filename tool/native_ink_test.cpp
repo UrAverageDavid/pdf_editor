@@ -2,6 +2,8 @@
 // clang++ -std=c++20 -Wall -Wextra -Werror tool/native_ink_test.cpp -o /tmp/native_ink_test
 #include "../windows/runner/ink_prediction.h"
 #include "../windows/runner/ink_handoff.h"
+#include "../windows/runner/ink_geometry.h"
+#include "../windows/runner/ink_filter.h"
 
 #include <cstdlib>
 #include <iostream>
@@ -132,13 +134,83 @@ void RapidStrokeHandoffs() {
   Check(queue.Arm() == 2 && queue.Complete(2) == 2, "Second stroke retires independently");
   Check(queue.Arm() == 0, "Duplicate request must not leave an orphan retirement");
 }
+
+void GeometryAndPrecision() {
+  for (const int count : {9, 61, 121, 241, 481}) {
+    std::vector<ink::Point> points;
+    std::vector<double> distances;
+    for (int i = 0; i < count; ++i) {
+      points.push_back({10 + 80.0f * i / (count - 1), 50, .75f, i * .001});
+      distances.push_back(80.0 * i / (count - 1));
+    }
+    const ink::StrokeView view(points);
+    const ink::Geometry geometry(view, distances, points.size(), 10, .5, 1, ink::PenType::brush);
+    Near(geometry.Radius(10, 0), 1, "Brush start radius");
+    Near(geometry.Radius(10, 20), 3, "Brush midpoint taper must be independent of input rate");
+    Near(geometry.Radius(10, 40), 5, "Brush center radius");
+    for (size_t i = 1; i + 1 < points.size(); ++i) {
+      const auto a = geometry.Segment(i), b = geometry.Segment(i + 1);
+      Near(a.left.back().x, b.left.front().x, "Outline segments share positions");
+      Near(a.left.back().y, b.left.front().y, "Outline segments share radii");
+      Near(a.last_radius, b.first_radius, "No width jumps at joins");
+    }
+    ink::Prediction predicted;
+    predicted.count = 1;
+    predicted.points[0] = {120, 50, .75f, 1};
+    const ink::StrokeView preview(points, predicted);
+    const ink::Geometry projected(preview, distances, points.size(), 10, .5, 1, ink::PenType::brush);
+    Near(projected.Length(), 80, "Prediction must not extend confirmed taper length");
+    Near(projected.Segment(points.size()).last_radius, 1, "Predicted tail retains terminal radius");
+  }
+  const auto mapped = ink::MapHimetric({5001, 2501}, {0, 0, 10000, 5000}, {-1920, 0, 0, 1080});
+  Check(mapped.has_value(), "HIMETRIC maps to multi-monitor screen space");
+  Near(mapped->x, -959.808, "Mapping must retain subpixel x precision");
+  Near(mapped->y, 540.216, "Mapping must retain subpixel y precision");
+  Check(!ink::MapHimetric({0, 0}, {0, 0, 0, 0}, {0, 0, 1920, 1080}),
+    "Invalid mapping must use pixel fallback");
+}
+
+void HighRateAndModes() {
+  ink::Filter filter;
+  filter.Add({50, 50, 0, 0}, 1);
+  ink::Point point{};
+  for (int i = 1; i <= 10; ++i) point = filter.Add({50, 50, 1, i * .001}, 1);
+  Near(point.pressure, 1 - std::pow(1 / (1 + 2 * 3.141592653589793 * 8 * .001), 10),
+    "High-rate samples must use true elapsed time");
+  double previous_noise = 1000;
+  for (int level = 0; level < 3; ++level) {
+    filter.Reset(level);
+    filter.Add({50, 50, .75f, 0}, 1);
+    double noise = 0;
+    for (int i = 1; i < 500; ++i) {
+      const auto output = filter.Add({50, i % 2 ? 49.2f : 50.8f, .75f, i * .002}, 1);
+      noise += std::abs(output.y - 50);
+    }
+    Check(noise < previous_noise, "Stronger stabilization should reject more stationary noise");
+    previous_noise = noise;
+  }
+  for (const double horizon : {0.0, .008, .015}) {
+    for (const double hz : {60.0, 240.0, 480.0, 1000.0}) {
+      ink::Predictor predictor;
+      predictor.SetHorizon(horizon);
+      const auto prediction = Moving(predictor, 1, 500, hz);
+      if (horizon == 0) Check(prediction.count == 0, "Off means no predictions");
+      else {
+        Check(prediction.count == 2, "High-rate input should predict");
+        Near(prediction.points[1].time - 4 / hz, horizon, "Selected prediction horizon");
+      }
+    }
+  }
+}
 }  // namespace
 
 int main() {
+  GeometryAndPrecision();
+  HighRateAndModes();
   RapidStrokeHandoffs();
   SteadyMotion();
   ChangingMotion();
   InvalidTimingAndReset();
   PreviewIsolationAndDamage();
-  std::cout << "Native ink prediction, sample isolation, damage bounds, and rapid handoffs passed.\n";
+  std::cout << "Native ink geometry, precision, filtering, prediction, and handoffs passed.\n";
 }

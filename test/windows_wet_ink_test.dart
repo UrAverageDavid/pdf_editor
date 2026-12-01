@@ -10,7 +10,8 @@ const channel = MethodChannel('papertrail/wet_ink');
 Future<void> begin(WindowsWetInk ink) => ink.begin(
   position: const Offset(15, 25), clip: const Rect.fromLTRB(10, 20, 300, 400),
   devicePixelRatio: 2, width: 3, color: 0xff123456,
-  style: const PenStyle(type: PenType.brush));
+  style: const PenStyle(type: PenType.brush,
+    stabilization: InkStabilization.high, prediction: InkPrediction.short));
 
 void main() {
   testWidgets('native preview is never requested on other platforms', (tester) async {
@@ -48,6 +49,10 @@ void main() {
     expect(args['clip'], [20, 40, 600, 800]);
     expect(args['width'], 6);
     expect(args['type'], 'brush');
+    expect(args['geometryVersion'], 2);
+    expect(args['stabilization'], 2);
+    expect(args['predictionSeconds'], .008);
+    expect(args['traceEnabled'], isFalse);
     await ink.finish();
     await tester.idle();
     expect(ink.visible, isFalse);
@@ -74,6 +79,28 @@ void main() {
       await tester.pump();
     }, variant: TargetPlatformVariant({TargetPlatform.windows}));
   }
+
+  testWidgets('optional trace envelope preserves authoritative sample reconciliation', (tester) async {
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'begin') return true;
+      if (call.method == 'freeze') return {
+        'samples': [[.1, .2, .75, 0], [.3, .4, .8, 10000]],
+        'raw': [[10.25, 20.75, .75, 0], [30.25, 40.75, .8, 10000]],
+      };
+      return null;
+    });
+    addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, null));
+    final ink = WindowsWetInk();
+    await begin(ink);
+    var reconciled = false;
+    await ink.finish(onSamples: (points) {
+      reconciled = true;
+      expect(points.map((p) => p.toJson()), [[.1, .2, .75, 0], [.3, .4, .8, 10000]]);
+    });
+    expect(reconciled, isTrue);
+    ink.dispose();
+    await tester.pump();
+  }, variant: TargetPlatformVariant({TargetPlatform.windows}));
 
   testWidgets('confirmed samples arrive before retirement and stay tied to their token', (tester) async {
     final frozen = Completer<Object?>();

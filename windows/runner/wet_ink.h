@@ -19,6 +19,8 @@
 
 #include "ink_prediction.h"
 #include "ink_handoff.h"
+#include "ink_geometry.h"
+#include "ink_filter.h"
 
 // A transient native ink surface above the Flutter child. WM_POINTER input and
 // DirectComposition commits stay on the Windows platform thread, independent of
@@ -76,11 +78,15 @@ class WetInk {
   DWORD last_time_ = 0;
   std::vector<Point> pending_;
   std::vector<Point> points_;
-  Point raw_{};
+  std::vector<double> distances_;
+  bool trace_enabled_ = false;
+  std::vector<Point> trace_;
+  int geometry_version_ = 1, stabilization_ = 0;
+  ink::PenType geometry_type_ = ink::PenType::fountain;
+  ink::Filter filter_;
   ink::Predictor predictor_;
   ink::Prediction prediction_, painted_prediction_;
   ULONGLONG last_sample_arrival_ = 0;
-  double vx_ = 0, vy_ = 0, fast_vx_ = 0, fast_vy_ = 0;
   size_t next_segment_ = 1;
   float width_ = 1, dpr_ = 1, sensitivity_ = 0, sharpness_ = 0;
   std::string type_;

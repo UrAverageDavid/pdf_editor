@@ -233,7 +233,8 @@ class _PenSettingsState extends State<PenSettings> {
     child: child,
   );
 
-  void _style({PenType? type, double? pressure, double? sharpness}) {
+  void _style({PenType? type, double? pressure, double? sharpness,
+      InkStabilization? stabilization, InkPrediction? prediction}) {
     final old = _preset.style;
     final nextType = type ?? old.type;
     var width = _preset.width;
@@ -254,6 +255,8 @@ class _PenSettingsState extends State<PenSettings> {
           type: type ?? old.type,
           pressureSensitivity: pressure ?? old.pressureSensitivity,
           tipSharpness: sharpness ?? old.tipSharpness,
+          stabilization: stabilization ?? old.stabilization,
+          prediction: prediction ?? old.prediction,
         ),
       ),
     );
@@ -523,6 +526,34 @@ class _PenSettingsState extends State<PenSettings> {
                           preset.style.pressureSensitivity,
                           (value) => _style(pressure: value),
                         ),
+                      const SizedBox(height: 8),
+                      DropdownButtonFormField<InkStabilization>(
+                        isExpanded: true,
+                        key: const ValueKey('pen-stabilization'),
+                        initialValue: preset.style.stabilization,
+                        decoration: const InputDecoration(labelText: 'Stabilization'),
+                        items: [for (final level in InkStabilization.values)
+                          DropdownMenuItem(value: level, child: Text(switch (level) {
+                            InkStabilization.low => 'Low',
+                            InkStabilization.medium => 'Medium',
+                            InkStabilization.high => 'High',
+                          }))],
+                        onChanged: (value) => _style(stabilization: value),
+                      ),
+                      const SizedBox(height: 8),
+                      DropdownButtonFormField<InkPrediction>(
+                        isExpanded: true,
+                        key: const ValueKey('pen-prediction'),
+                        initialValue: preset.style.prediction,
+                        decoration: const InputDecoration(labelText: 'Pen prediction'),
+                        items: const [
+                          DropdownMenuItem(value: InkPrediction.off, child: Text('Off')),
+                          DropdownMenuItem(value: InkPrediction.short, child: Text('Short (8 ms)')),
+                          DropdownMenuItem(value: InkPrediction.standard, child: Text('Standard (15 ms)')),
+                        ],
+                        onChanged: (value) => _style(prediction: value),
+                      ),
+                      const SizedBox(height: 8),
                       Row(
                         children: [
                           const Expanded(
@@ -579,7 +610,7 @@ class _PenPreview extends CustomPainter {
       points,
       preset.width * (preset.style.type == PenType.highlighter ? 1 : 2),
       Color(preset.color),
-      penStyle: preset.style,
+      penStyle: preset.style.forNewStroke,
     );
   }
 

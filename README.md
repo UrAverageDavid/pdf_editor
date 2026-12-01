@@ -97,6 +97,26 @@ and size in the popover. Fountain, Ball, and Brush also offer pressure sensitivi
 and tip sharpness. Valid edits save automatically with the document; editing or
 deleting a preset leaves existing strokes unchanged.
 
+Every preset also has **Stabilization: Low / Medium / High** and **Pen prediction:
+Off / Short (8 ms) / Standard (15 ms)**. Low preserves the previous filtering
+strength; stronger levels reduce wobble with a bounded increase in trailing
+distance. Standard preserves the previous prediction horizon. Use Short if the
+tip visibly corrects after turns, or Off to compare the underlying input. These
+settings apply to subsequent strokes and persist with the document. New Fine ball
+presets use zero pressure sensitivity for constant-width handwriting.
+
+New pen strokes use filled ribbons with continuous width along the curve and
+brush taper based on traveled distance (four pen widths), rather than sample
+count. Prediction never lengthens the confirmed taper. Stable geometry remains
+cached while the physical taper and adjacent tangents stay editable. Translucent
+pens composite the whole stroke once, including its cached pieces. Saved strokes
+without a geometry version retain the original renderer; newly drawn strokes use
+version 2, including when drawn with an older preset. Previews and PDF export use
+the corresponding version. Windows mirrors the geometry and filtering, attempts
+HIMETRIC input mapped to fractional display coordinates, and falls back to pixel
+coordinates when mapping is unavailable or inconsistent with the driver. Filters
+preserve actual positive sample intervals above 240 Hz.
+
 On Windows builds, stylus contact uses a native Direct2D/DirectComposition wet-ink
 preview over the document. Native pointer messages (including coalesced pen history)
 update this surface directly, without a Dart round trip for every sample. The Windows
@@ -124,7 +144,7 @@ at each pen-down. Resize/DPI changes release the buffers; device failures also r
 the graphics device. Color and opacity are refreshed for each stroke.
 
 In both renderers, a temporary predicted tip helps close the visible gap between
-the pen and the ink. Steady motion projects up to 15 ms ahead, capped at 24 logical
+the pen and the ink. With Standard prediction, steady motion projects up to 15 ms ahead, capped at 24 logical
 screen pixels at every zoom. Turns, slowing, and unstable motion reduce prediction;
 resting without another sample schedules its removal after 32 ms. Predictions are replaced on
 each sample and removed on lift, cancellation, or focus loss. Only actual input
@@ -368,6 +388,45 @@ successive strokes with different colors/presets to catch stale pixels from buff
 Check that the predicted tip retracts on a pause, corner, and pen-up. Compare
 input-to-display latency with the prior Flutter path on the same device. The explicit
 `RunOnSeparateThread` engine policy must be revisited if a future Flutter SDK removes it.
+
+### Pen tuning and replay
+
+`flutter test tool/ink_prediction_replay_test.dart --reporter expanded` compares
+Off/8 ms/15 ms prediction on the same synthetic lines, loops, corners, and stops at
+60–480 Hz. It reports tip error at an assumed 15 ms input-to-display delay, and
+prediction correction error at each predicted timestamp. This is a replay model,
+not a physical latency measurement. Use `--dart-define=INK_LATENCY_MS=8` (or a
+measured delay) to compare the settings for a different presentation delay. The
+default remains 15 ms until measurements on the target device justify a change.
+
+For real input, run with `--dart-define=PAPERTRAIL_INK_TRACE=true` in profile mode
+and capture the console output. Each completed stroke emits one JSON line prefixed
+`PAPERTRAIL_INK_TRACE`. The coordinates are logical screen pixels and timestamps are
+microseconds relative to stroke start. On Windows, `windows-native` records the raw,
+coalesced native input; `flutter` records the fallback input stream. They are reported
+separately. Capture is off by default and does not write handwriting into the document
+or a separate file. The console capture contains the drawn trajectories.
+
+Replay a console capture with:
+
+```sh
+flutter test tool/ink_prediction_replay_test.dart --reporter expanded --dart-define=INK_TRACE_FILE=/path/to/capture.log --dart-define=INK_LATENCY_MS=15
+```
+
+The replay removes duplicate/reversed timestamps and interpolates between confirmed
+samples. Compare both typical and maximum correction error, especially at corners;
+do not infer display latency from the replay. For the final choice, record the nib
+and screen with a high-speed camera on the same device, display refresh rate, zoom,
+and pen preset. Compare Off, Short, and Standard on slow diagonals, small loops,
+pressure ramps, stops, and rapid successive strokes. Confirm that prediction
+retraction and native-to-Flutter handoff do not visibly change the stroke.
+
+`flutter test tool/ink_visual_check_test.dart` writes a before/after geometry sheet
+to the system temporary directory. `test/ink_geometry_test.dart` covers variable
+width within one curve, physical taper, dense live tails, translucency, settings
+compatibility, high-rate input and prediction modes. The portable C++ tests also
+exercise the native geometry, coordinate mapping and filter; they do not validate
+Direct2D rendering or a Windows build.
 
 ## Remaining MVP work
 

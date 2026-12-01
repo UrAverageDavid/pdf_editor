@@ -12,6 +12,7 @@ import '../annotations/ink.dart';
 import '../annotations/ink_filter.dart';
 import '../annotations/ink_painter.dart';
 import '../annotations/ink_predictor.dart';
+import '../annotations/ink_trace.dart';
 import '../annotations/pen_haptics.dart';
 import '../annotations/shape_detector.dart';
 import '../annotations/windows_wet_ink.dart';
@@ -41,6 +42,7 @@ class DocumentViewState extends State<DocumentView>
   final _ink = ActiveInk();
   final _filter = InkFilter();
   final _predictor = InkPredictor();
+  final _trace = InkTrace();
   Timer? _predictionExpiry;
   final _haptics = PenHaptics();
   final _wetInk = WindowsWetInk();
@@ -220,12 +222,15 @@ class DocumentViewState extends State<DocumentView>
       _ink.page = page;
       _ink.surface = onPage ? InkSurface.page : InkSurface.notes;
       _ink.width = widget.editor.activeWidth;
-      _ink.penStyle = widget.editor.penStyle;
+      _ink.penStyle = widget.editor.penStyle.forNewStroke;
       _ink.color = widget.editor.activeColor;
       _ink.kind = widget.editor.highlighting ? InkKind.highlighter : InkKind.pen;
       _detectShape = widget.editor.detectShapes && _ink.kind == InkKind.pen;
       _filter.reset();
       _predictor.reset();
+      _trace.reset();
+      _filter.stabilization = _ink.penStyle!.stabilization;
+      _predictor.mode = _ink.penStyle!.prediction;
       _noteRightEdges.clear();
       _activeNotesRight = 0;
       if (_ink.surface == InkSurface.notes) {
@@ -331,6 +336,7 @@ class DocumentViewState extends State<DocumentView>
     final range = e.pressureMax - e.pressureMin;
     final pressure = _isPen(e) && range > 0
         ? ((e.pressure - e.pressureMin) / range).clamp(.05, 1.0).toDouble() : .75;
+    _trace.add(local * view.scale, pressure, e.timeStamp.inMicroseconds);
     // Filter in screen units so stabilization feels the same at every zoom.
     // Store the filtered samples so live ink, saved ink and erasing agree.
     _ink.points.add(_filter.add(local * view.scale, pressure,
@@ -352,6 +358,7 @@ class DocumentViewState extends State<DocumentView>
 
   /// Also used before focus loss, document switching, export, and normal exit.
   void finishInput({bool recognizeShape = false}) {
+    _trace.finish();
     InkStroke? committed;
     _predictionExpiry?.cancel();
     _predictor.reset();

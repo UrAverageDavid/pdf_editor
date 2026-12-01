@@ -25,7 +25,7 @@ Future<void> expectLiveMatchesStored(ActiveInk ink, Size size) async {
     ActiveInkPainter(ink, 0, 100).paint(canvas, size), size);
   final expected = await rasterize((canvas) => StrokeSmoother.paint(canvas,
     size, [...ink.points, ...ink.prediction], ink.width * size.width / 100, Color(ink.color),
-    kind: ink.kind, penStyle: ink.penStyle), size);
+    kind: ink.kind, penStyle: ink.penStyle, confirmedCount: ink.points.length), size);
   expect(actual, orderedEquals(expected), reason:
     '${ink.penStyle?.type}: ${ink.points.length} points at $size');
 }

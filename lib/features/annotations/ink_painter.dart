@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 
 import 'editor_controller.dart';
 import 'ink.dart';
+import 'ink_geometry.dart';
 import 'pen_preset.dart';
 
 /// A conservative midpoint smoother with pressure-varying segments.
@@ -15,7 +16,8 @@ class StrokeSmoother {
   static void paint(Canvas canvas, Size size, List<InkPoint> points,
       double width, Color color, {InkKind kind = InkKind.pen,
       InkShape shape = InkShape.freehand, PenStyle? penStyle,
-      int startSegment = 1, int? endSegment}) {
+      int startSegment = 1, int? endSegment, InkGeometry? geometry,
+      int? confirmedCount}) {
     if (points.isEmpty) return;
     final highlighting = kind == InkKind.highlighter || penStyle?.type == PenType.highlighter;
     if (highlighting || shape != InkShape.freehand) {
@@ -37,6 +39,24 @@ class StrokeSmoother {
         path.lineTo(next.dx, next.dy);
       }
       canvas.drawPath(path, paint);
+      return;
+    }
+    if (penStyle != null && penStyle.geometryVersion >= 2) {
+      final outline = geometry ?? InkGeometry(points, size, width, penStyle,
+        confirmedCount: confirmedCount);
+      // Composite translucent pens once so overlapping ribbon segments and
+      // retracing do not change opacity inside one stroke.
+      if (color.a < 1) canvas.saveLayer(null, Paint()..color = color);
+      final fill = Paint()..color = color.withValues(alpha: 1);
+      if (points.length == 1) {
+        canvas.drawCircle(points.first.inSize(size),
+          outline.radius(outline.baseWidth(0), 0), fill);
+      } else {
+        for (var i = startSegment; i < (endSegment ?? points.length); i++) {
+          canvas.drawPath(outline.segment(i), fill);
+        }
+      }
+      if (color.a < 1) canvas.restore();
       return;
     }
     final paint = Paint()..color = color..style = PaintingStyle.stroke
@@ -690,8 +710,8 @@ class ActiveInkPainter extends CustomPainter {
 }
 
 
-/// Cache stable geometry in small pictures. Fountain nib direction needs adjacent
-/// samples; brush taper changes the last six samples, so keep eight in the live tail.
+/// Cache stable geometry in small pictures. Version 2 retains the physical taper
+/// distance and neighboring tangents; legacy ink retains eight trailing samples.
 /// Pictures belong to the gesture, not the widget, and survive writing-area rebuilds.
 class _LiveStrokeRenderer {
   static const _chunkSegments = 128;
@@ -706,6 +726,7 @@ class _LiveStrokeRenderer {
   PenStyle? _style;
   Path _markerPath = Path();
   int _markerCount = 0;
+  final _distances = <double>[];
 
   void reset() {
     for (final picture in _chunks) { picture.dispose(); }
@@ -715,6 +736,7 @@ class _LiveStrokeRenderer {
     _markerPath = Path();
     _markerCount = 0;
     _size = null;
+    _distances.clear();
   }
 
   void paint(Canvas canvas, Size size, List<InkPoint> points, double width, Color color,
@@ -753,18 +775,31 @@ class _LiveStrokeRenderer {
       } else { canvas.drawPath(path, paint); }
       return;
     }
-    final stableEnd = points.length - _tailSamples;
+    final modern = penStyle != null && penStyle.geometryVersion >= 2;
+    final preview = prediction.isEmpty ? points : _PreviewPoints(points, prediction);
+    InkGeometry? geometry;
+    if (modern) {
+      InkGeometry.measure(preview, size, _distances);
+      geometry = InkGeometry(preview, size, width, penStyle,
+        distances: _distances, confirmedCount: points.length);
+    }
+    final translucent = modern && color.a < 1;
+    if (translucent) canvas.saveLayer(null, Paint()..color = color);
+    final strokeColor = translucent ? color.withValues(alpha: 1) : color;
+    final stableEnd = geometry?.stableEnd ?? points.length - _tailSamples;
     while (_nextSegment + _chunkSegments <= stableEnd) {
       final recorder = ui.PictureRecorder();
-      StrokeSmoother.paint(Canvas(recorder), size, points, width, color,
+      StrokeSmoother.paint(Canvas(recorder), size, points, width, strokeColor,
         kind: kind, penStyle: penStyle, startSegment: _nextSegment,
-        endSegment: _nextSegment + _chunkSegments);
+        endSegment: _nextSegment + _chunkSegments, geometry: geometry);
       _chunks.add(recorder.endRecording());
       _nextSegment += _chunkSegments;
     }
     for (final picture in _chunks) { canvas.drawPicture(picture); }
-    StrokeSmoother.paint(canvas, size, prediction.isEmpty ? points : _PreviewPoints(points, prediction), width, color,
-      kind: kind, penStyle: penStyle, startSegment: _nextSegment);
+    StrokeSmoother.paint(canvas, size, preview, width, strokeColor,
+      kind: kind, penStyle: penStyle, startSegment: _nextSegment, geometry: geometry);
+    if (translucent) canvas.restore();
+    if (modern) _distances.length = points.length;
   }
 }
 

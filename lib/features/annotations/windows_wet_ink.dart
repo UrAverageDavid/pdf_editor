@@ -5,6 +5,7 @@ import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 
 import 'ink.dart';
+import 'ink_trace.dart';
 import 'pen_preset.dart';
 
 /// Native preview with one confirmed-sample transfer at pen-up. Flutter keeps
@@ -74,6 +75,10 @@ class WindowsWetInk extends ChangeNotifier {
       'type': style.type.name,
       'pressure': style.pressureSensitivity,
       'sharpness': style.tipSharpness,
+      'stabilization': style.stabilization.index,
+      'predictionSeconds': style.prediction.seconds,
+      'geometryVersion': style.geometryVersion,
+      'traceEnabled': InkTrace.enabled,
     });
     if (_disposed || token != _token || token == _invalidatedToken) return;
     _visible = accepted == true;
@@ -95,8 +100,13 @@ class WindowsWetInk extends ChangeNotifier {
     // An unavailable/unaccepted preview must never delay saving fallback ink.
     // Still send freeze/retire in channel order to clean up a late acceptance.
     if (!wasVisible) unawaited(frozen);
-    final response = wasVisible ? await frozen.timeout(const Duration(seconds: 1),
+    var response = wasVisible ? await frozen.timeout(const Duration(seconds: 1),
       onTimeout: () => null) : null;
+    if (response is Map) {
+      final raw = response['raw'];
+      if (raw is List) InkTrace.emit('windows-native', raw);
+      response = response['samples'];
+    }
     if (response is List && response.isNotEmpty) {
       try {
         final points = response.map((p) => InkPoint.fromJson(p as List<dynamic>, extended: true)).toList();

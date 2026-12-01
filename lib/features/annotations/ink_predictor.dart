@@ -2,12 +2,15 @@ import 'dart:math' as math;
 import 'dart:ui';
 
 import 'ink.dart';
+import 'pen_preset.dart';
 
 /// A disposable preview of where the nib may be when a frame reaches the display.
 /// Uses raw screen-space motion, independently of filtering and stored samples.
 /// Inspired by Windows Ink's adaptive 15 ms prediction horizon; this is our own
 /// conservative velocity extrapolator, not Microsoft's proprietary model.
 class InkPredictor {
+  InkPredictor({this.mode = InkPrediction.standard});
+  InkPrediction mode;
   static const horizonSeconds = .015;
   static const maxLeadPixels = 24.0;
   static const expiry = Duration(milliseconds: 32);
@@ -22,6 +25,7 @@ class InkPredictor {
   }
 
   List<InkPoint> add(Offset position, int timeMicros, Size reference, double pressure) {
+    if (mode == InkPrediction.off) { reset(); return const []; }
     final previous = _position;
     final previousTime = _time;
     final previousVelocity = _velocity;
@@ -43,8 +47,9 @@ class InkPredictor {
       (speed * previousSpeed)).clamp(0.0, 1.0);
     // Retreat at corners, reversals, deceleration, and unstable acceleration.
     final slowing = math.min(1.0, speed / previousSpeed);
-    final change = (velocity - previousVelocity).distance * horizonSeconds / (dt * math.max(speed, 100));
-    final horizon = horizonSeconds * alignment * alignment * slowing * slowing / (1 + 2 * change);
+    final requestedHorizon = mode.seconds;
+    final change = (velocity - previousVelocity).distance * requestedHorizon / (dt * math.max(speed, 100));
+    final horizon = requestedHorizon * alignment * alignment * slowing * slowing / (1 + 2 * change);
     final lead = math.min(maxLeadPixels, speed * horizon);
     if (lead < .35) return const [];
     final duration = lead / speed;
