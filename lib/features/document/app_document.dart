@@ -129,8 +129,40 @@ class DocumentLoad {
   final bool recovered;
 }
 
+/// Library metadata only; keeping a library entry must not retain handwriting.
+class DocumentSummary {
+  const DocumentSummary({required this.id, required this.displayName,
+    required this.pageCount, required this.strokeCount, required this.modifiedAt});
+
+  final String id;
+  final String displayName;
+  final int pageCount;
+  final int strokeCount;
+  final DateTime modifiedAt;
+
+  factory DocumentSummary.fromDocument(AppDocument document) => DocumentSummary(
+    id: document.id, displayName: document.displayName, pageCount: document.pageCount,
+    strokeCount: document.strokeCount, modifiedAt: document.modifiedAt);
+
+  factory DocumentSummary.fromJson(Map<String, dynamic> json) {
+    final summary = DocumentSummary(id: json['id'] as String,
+      displayName: json['displayName'] as String, pageCount: json['pageCount'] as int,
+      strokeCount: json['strokeCount'] as int,
+      modifiedAt: DateTime.parse(json['modifiedAt'] as String));
+    if (!RegExp(r'^[0-9a-f]{64}$').hasMatch(summary.id) ||
+        summary.pageCount < 1 || summary.strokeCount < 0) {
+      throw const FormatException('Invalid document summary');
+    }
+    return summary;
+  }
+
+  Map<String, dynamic> toJson() => {'id': id, 'displayName': displayName,
+    'pageCount': pageCount, 'strokeCount': strokeCount,
+    'modifiedAt': modifiedAt.toIso8601String()};
+}
+
 abstract interface class AnnotationRepository {
   Future<DocumentLoad?> load(String id);
   Future<void> save(Map<String, dynamic> snapshot);
-  Future<List<AppDocument>> recent();
+  Future<List<DocumentSummary>> recent();
 }

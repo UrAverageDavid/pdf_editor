@@ -8,7 +8,7 @@ class FolderControls extends StatelessWidget {
     required this.selectedFolder, required this.onSelect, required this.onChanged});
 
   final LibraryFolders folders;
-  final List<AppDocument> documents;
+  final List<DocumentSummary> documents;
   // null shows all documents; the empty string shows unfiled documents.
   final String? selectedFolder;
   final ValueChanged<String?> onSelect;
@@ -86,7 +86,7 @@ class FolderControls extends StatelessWidget {
   }
 }
 
-Future<void> moveDocumentToFolder(BuildContext context, AppDocument document,
+Future<void> moveDocumentToFolder(BuildContext context, DocumentSummary document,
     LibraryFolders folders, ValueChanged<LibraryFolders> onChanged) async {
   final entries = folders.folders.entries.toList()
     ..sort((a, b) => a.value.toLowerCase().compareTo(b.value.toLowerCase()));

@@ -56,19 +56,21 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
   final _editorKey = GlobalKey<EditorScreenState>();
   EditorController? _editor;
   RenderService? _renders;
-  List<AppDocument> _recent = [];
+  List<DocumentSummary> _recent = [];
   LibraryFolders _folders = LibraryFolders();
   String? _selectedFolder;
   bool _busy = false;
   String _busyText = 'Preparing your document…';
   bool _ready = false;
   String? _libraryError;
+  late final Future<void> _initialLibraryLoad;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    unawaited(_loadRecent());
+    _initialLibraryLoad = _loadRecent();
+    unawaited(_initialLibraryLoad);
   }
 
   Future<void> _loadRecent() async {
@@ -130,7 +132,7 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
     } finally { if (mounted) setState(() => _busy = false); }
   }
 
-  Future<void> _openRecent(AppDocument document) async {
+  Future<void> _openRecent(DocumentSummary document) async {
     if (_busy) return;
     setState(() => _busy = true);
     try {
@@ -142,6 +144,9 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
   }
 
   Future<void> _open(String id, {String? name, String? originalPath}) async {
+    // A document can be picked while the initial library scan is still running.
+    // Finish that scan before adding entries, so it cannot overwrite them later.
+    await _initialLibraryLoad;
     final loaded = await widget.repository.load(id);
     final sourcePath = widget.repository.pdfPath(id);
     final handle = await widget.engine.open(sourcePath);
@@ -166,7 +171,11 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
     final oldEditor = _editor;
     final oldRenders = _renders;
     // Unmount the old view before disposing its painters and listeners.
-    setState(() { _editor = null; _renders = null; });
+    setState(() {
+      if (oldEditor != null) _rememberDocument(oldEditor.document);
+      _rememberDocument(document);
+      _editor = null; _renders = null;
+    });
     await WidgetsBinding.instance.endOfFrame;
     oldEditor?.dispose();
     await oldRenders?.close();
@@ -180,6 +189,12 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
     }
   }
 
+  void _rememberDocument(AppDocument document) {
+    final summary = DocumentSummary.fromDocument(document);
+    _recent = [..._recent.where((entry) => entry.id != summary.id), summary]
+      ..sort((a, b) => b.modifiedAt.compareTo(a.modifiedAt));
+  }
+
   Future<void> _back() async {
     if (_busy) return;
     setState(() => _busy = true);
@@ -187,11 +202,13 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
       await _save();
       final editor = _editor;
       final renders = _renders;
-      setState(() { _editor = null; _renders = null; });
+      setState(() {
+        if (editor != null) _rememberDocument(editor.document);
+        _editor = null; _renders = null;
+      });
       await WidgetsBinding.instance.endOfFrame;
       editor?.dispose();
       await renders?.close();
-      await _loadRecent();
     } catch (error) { _message('Could not save. Keep this document open and retry. $error'); }
     finally { if (mounted) setState(() => _busy = false); }
   }

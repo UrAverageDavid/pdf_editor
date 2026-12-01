@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:file_selector/file_selector.dart';
@@ -9,6 +10,12 @@ import 'package:papertrail/features/annotations/ink.dart';
 
 import 'helpers.dart';
 
+Future<List<File>> noteFiles(Directory directory) async {
+  final files = await directory.list().where((entry) => entry is File &&
+    RegExp(r'notes-[0-9]+\.json$').hasMatch(entry.path)).cast<File>().toList();
+  return files..sort((a, b) => b.path.compareTo(a.path));
+}
+
 void main() {
   late Directory temp;
   late LocalRepository repository;
@@ -17,6 +24,100 @@ void main() {
     repository = LocalRepository(Directory('${temp.path}/library'));
   });
   tearDown(() async { await temp.delete(recursive: true); });
+
+  test('summaries persist, sort by recency and update after saving', () async {
+    final first = sampleDocument();
+    first.annotations[0] = [stroke('one')];
+    final second = sampleDocument(id: List.filled(64, 'b').join());
+    second.modifiedAt = first.modifiedAt.add(const Duration(days: 1));
+    await repository.save(first.toJson());
+    await repository.save(second.toJson());
+    final reopened = LocalRepository(repository.root);
+    final summaries = await reopened.recent();
+    expect(summaries.map((entry) => entry.id), [second.id, first.id]);
+    expect(summaries.last.toJson(), DocumentSummary.fromDocument(first).toJson());
+    first.annotations[0]!.add(stroke('two'));
+    first.modifiedAt = second.modifiedAt.add(const Duration(days: 1));
+    await repository.save(first.toJson());
+    expect((await reopened.recent()).first.toJson(), DocumentSummary.fromDocument(first).toJson());
+  });
+
+  test('missing, corrupt and stale summaries rebuild from committed notes', () async {
+    final document = sampleDocument();
+    await repository.save(document.toJson());
+    final cache = File('${repository.root.path}/${document.id}/library-summary.json');
+    await cache.delete(); // Existing library with no summary metadata.
+    expect((await repository.recent()).single.strokeCount, 0);
+    expect(await cache.exists(), isTrue);
+    final oldSummary = await cache.readAsString();
+    document.annotations[0] = [stroke('new')];
+    await repository.save(document.toJson());
+    await cache.writeAsString(oldSummary); // Crash after notes commit, before cache update.
+    expect((await repository.recent()).single.strokeCount, 1);
+    await cache.writeAsString('{broken');
+    expect((await repository.recent()).single.strokeCount, 1);
+    expect(jsonDecode(await cache.readAsString()), contains('sha256'));
+  });
+
+  test('warm library reads metadata; opening still validates the full notes', () async {
+    final document = sampleDocument();
+    document.annotations[0] = [stroke('one')];
+    await repository.save(document.toJson());
+    final directory = Directory('${repository.root.path}/${document.id}');
+    final latest = (await noteFiles(directory)).first;
+    final stat = await latest.stat();
+    final bytes = await latest.readAsBytes();
+    // Deliberately preserve the cache freshness markers while damaging content.
+    // A summary is not an integrity certificate: only opening checks all bytes.
+    bytes[0] = 32;
+    await latest.writeAsBytes(bytes);
+    await latest.setLastModified(stat.modified);
+    expect((await repository.recent()).single.strokeCount, 1);
+    await expectLater(repository.load(document.id), throwsFormatException);
+  });
+
+  test('changed or newer damaged notes invalidate the cache and retain recovery', () async {
+    final document = sampleDocument();
+    document.annotations[0] = [stroke('first')];
+    await repository.save(document.toJson());
+    document.annotations[0]!.add(stroke('second'));
+    await repository.save(document.toJson());
+    final directory = Directory('${repository.root.path}/${document.id}');
+    final latest = (await noteFiles(directory)).first;
+    await latest.writeAsString('{broken');
+    expect((await repository.recent()).single.strokeCount, 1);
+    final loaded = (await repository.load(document.id))!;
+    expect(loaded.recovered, isTrue);
+    expect(loaded.document.strokeCount, 1);
+    final newer = File('${directory.path}/notes-99999999999999999999.json');
+    await newer.writeAsString('{broken');
+    expect((await repository.recent()).single.strokeCount, 1);
+    expect(await latest.exists(), isTrue);
+    expect(await newer.exists(), isTrue);
+    for (final file in await noteFiles(directory)) {
+      await file.writeAsString('{broken');
+    }
+    await expectLater(repository.recent(), throwsFormatException);
+  });
+
+  test('cache write failure does not fail a note save or hide the document', () async {
+    final document = sampleDocument();
+    final cachePath = '${repository.root.path}/${document.id}/library-summary.json';
+    await Directory(cachePath).create(recursive: true); // Prevent cache replacement.
+    await repository.save(document.toJson());
+    expect((await repository.load(document.id))!.document.id, document.id);
+    expect((await repository.recent()).single.id, document.id);
+  });
+
+  test('partial saves and removed notes do not create phantom library entries', () async {
+    final document = sampleDocument();
+    await repository.save(document.toJson());
+    final directory = Directory('${repository.root.path}/${document.id}');
+    await File('${directory.path}/notes-99999999999999999999.json.part').writeAsString('{');
+    expect(await repository.recent(), hasLength(1));
+    for (final file in await noteFiles(directory)) { await file.delete(); }
+    expect(await repository.recent(), isEmpty);
+  });
 
   test('existing libraries start without folders or assignments', () async {
     await repository.save(sampleDocument().toJson());
@@ -95,8 +196,7 @@ void main() {
     await repository.save(document.toJson());
     expect((await repository.load(document.id))!.document.strokeCount, 2);
     final directory = Directory('${repository.root.path}/${document.id}');
-    final files = await directory.list().where((f) => f.path.endsWith('.json')).toList();
-    files.sort((a, b) => b.path.compareTo(a.path));
+    final files = await noteFiles(directory);
     await File(files.first.path).writeAsString('{corrupt');
     final recovered = await repository.load(document.id);
     expect(recovered!.recovered, isTrue);
@@ -133,7 +233,7 @@ void main() {
   test('retains a bounded number of successful generations', () async {
     final document = sampleDocument();
     for (var i = 0; i < 8; i++) { await repository.save(document.toJson()); }
-    final files = await Directory('${repository.root.path}/${document.id}').list().toList();
-    expect(files.where((f) => f.path.endsWith('.json')).length, 3);
+    final files = await noteFiles(Directory('${repository.root.path}/${document.id}'));
+    expect(files, hasLength(3));
   });
 }

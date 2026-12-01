@@ -18,5 +18,5 @@ class MemoryRepository implements AnnotationRepository {
   @override
   Future<DocumentLoad?> load(String id) async => null;
   @override
-  Future<List<AppDocument>> recent() async => [];
+  Future<List<DocumentSummary>> recent() async => [];
 }

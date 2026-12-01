@@ -10,11 +10,11 @@ class LibraryScreen extends StatelessWidget {
     required this.error, required this.onOpen,
     required this.onRecent, required this.onRetry, required this.folders,
     required this.selectedFolder, required this.onSelectFolder, required this.onFoldersChanged});
-  final List<AppDocument> documents;
+  final List<DocumentSummary> documents;
   final bool loading;
   final String? error;
   final VoidCallback onOpen;
-  final void Function(AppDocument) onRecent;
+  final void Function(DocumentSummary) onRecent;
   final VoidCallback onRetry;
   final LibraryFolders folders;
   final String? selectedFolder;

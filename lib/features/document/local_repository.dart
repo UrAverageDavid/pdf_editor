@@ -66,26 +66,9 @@ class LocalRepository implements AnnotationRepository {
   }
 
   @override
-  Future<DocumentLoad?> load(String id) async {
-    if (!RegExp(r'^[0-9a-f]{64}$').hasMatch(id)) throw ArgumentError('Invalid document ID');
-    final directory = Directory(p.join(root.path, id));
-    if (!await directory.exists()) return null;
-    final generations = await _generations(directory);
-    var recovered = false;
-    for (final file in generations) {
-      try {
-        final data = await Isolate.run(() => _readEnvelope(file.path));
-        final document = AppDocument.fromJson(data, pdfPath(id));
-        if (document.id != id) throw const FormatException('Document identity mismatch');
-        return DocumentLoad(document, recovered: recovered);
-      } on FormatException { recovered = true;
-      } on TypeError { recovered = true;
-      } on RangeError { recovered = true; }
-    }
-    if (generations.isNotEmpty) {
-      throw const FormatException('Saved notes could not be read. The files were preserved.');
-    }
-    return null;
+  Future<DocumentLoad?> load(String id) {
+    final rootPath = root.path;
+    return Isolate.run(() => _loadDocument(rootPath, id));
   }
 
   @override
@@ -95,19 +78,91 @@ class LocalRepository implements AnnotationRepository {
   }
 
   @override
-  Future<List<AppDocument>> recent() async {
-    if (!await root.exists()) return [];
-    final documents = <AppDocument>[];
-    await for (final entity in root.list()) {
-      if (entity is! Directory || !RegExp(r'^[0-9a-f]{64}$').hasMatch(p.basename(entity.path))) {
+  Future<List<DocumentSummary>> recent() {
+    final rootPath = root.path;
+    // Migration and cache repair can decode notes. Keep that work, as well as
+    // directory traversal, off the UI isolate and return metadata only.
+    return Isolate.run(() => _readLibrary(rootPath));
+  }
+}
+
+Future<DocumentLoad?> _loadDocument(String root, String id, [List<File>? files]) async {
+  if (!RegExp(r'^[0-9a-f]{64}$').hasMatch(id)) throw ArgumentError('Invalid document ID');
+  final directory = Directory(p.join(root, id));
+  if (!await directory.exists()) return null;
+  final generations = files ?? await _generations(directory);
+  var recovered = false;
+  for (final file in generations) {
+    try {
+      final document = AppDocument.fromJson(_readEnvelope(file.path),
+        p.join(directory.path, 'source.pdf'));
+      if (document.id != id) throw const FormatException('Document identity mismatch');
+      return DocumentLoad(document, recovered: recovered);
+    } on FormatException { recovered = true;
+    } on TypeError { recovered = true;
+    } on RangeError { recovered = true; }
+  }
+  if (generations.isNotEmpty) {
+    throw const FormatException('Saved notes could not be read. The files were preserved.');
+  }
+  return null;
+}
+
+Future<List<DocumentSummary>> _readLibrary(String root) async {
+  final directory = Directory(root);
+  if (!await directory.exists()) return [];
+  final documents = <DocumentSummary>[];
+  await for (final entity in directory.list()) {
+    final id = p.basename(entity.path);
+    if (entity is! Directory || !RegExp(r'^[0-9a-f]{64}$').hasMatch(id)) continue;
+    final generations = await _generations(entity);
+    if (generations.isEmpty) continue;
+    final latest = generations.first;
+    final stat = await latest.stat();
+    final cache = File(p.join(entity.path, 'library-summary.json'));
+    try {
+      final data = _readEnvelope(cache.path);
+      final summary = DocumentSummary.fromJson(data['document'] as Map<String, dynamic>);
+      if (data['schema'] == 1 && summary.id == id &&
+          data['generation'] == p.basename(latest.path) &&
+          data['length'] == stat.size &&
+          data['modified'] == stat.modified.microsecondsSinceEpoch) {
+        documents.add(summary);
         continue;
       }
-      // Do not silently hide unreadable notes: report the failure to the library UI.
-      final loaded = await load(p.basename(entity.path));
-      if (loaded != null) documents.add(loaded.document);
-    }
-    documents.sort((a, b) => b.modifiedAt.compareTo(a.modifiedAt));
-    return documents;
+    } on FormatException { // A cache is disposable; notes remain authoritative.
+    } on TypeError {
+    } on RangeError {
+    } on FileSystemException { }
+    final loaded = await _loadDocument(root, id, generations);
+    if (loaded == null) continue;
+    final summary = DocumentSummary.fromDocument(loaded.document);
+    documents.add(summary);
+    // Never certify a damaged generation using metadata from its predecessor.
+    if (!loaded.recovered) await _cacheSummary(latest, stat, summary);
+  }
+  documents.sort((a, b) => b.modifiedAt.compareTo(a.modifiedAt));
+  return documents;
+}
+
+Future<void> _cacheSummary(File generation, FileStat stat, DocumentSummary summary) async {
+  final cache = File(p.join(generation.parent.path, 'library-summary.json'));
+  final temp = File('${cache.path}-${DateTime.now().microsecondsSinceEpoch}.part');
+  try {
+    final payload = jsonEncode({'schema': 1, 'generation': p.basename(generation.path),
+      'length': stat.size, 'modified': stat.modified.microsecondsSinceEpoch,
+      'document': summary.toJson()});
+    await temp.writeAsString(jsonEncode({
+      'sha256': sha256.convert(utf8.encode(payload)).toString(), 'payload': payload,
+    }), flush: true);
+    // Windows cannot rename over an existing file. A missing cache after a
+    // crash is harmless: the next library read rebuilds it from committed notes.
+    if (await cache.exists()) await cache.delete();
+    await temp.rename(cache.path);
+  } on FileSystemException {
+    // Cache failures must not turn a committed note save into a failed save.
+  } finally {
+    try { if (await temp.exists()) await temp.delete(); } on FileSystemException { }
   }
 }
 
@@ -133,14 +188,18 @@ Map<String, dynamic> _readEnvelope(String path) {
 Future<void> _writeGeneration(String root, Map<String, dynamic> snapshot) async {
   final id = snapshot['id'] as String;
   if (!RegExp(r'^[0-9a-f]{64}$').hasMatch(id)) throw ArgumentError('Invalid document ID');
-  await _writeSnapshot(p.join(root, id), snapshot, (data) {
+  final generation = await _writeSnapshot(p.join(root, id), snapshot, (data) {
     if (AppDocument.fromJson(data, '').id != id) {
       throw const FormatException('Document identity mismatch');
     }
   });
+  final summary = DocumentSummary.fromJson({
+    ...snapshot, 'strokeCount': (snapshot['strokes'] as List<dynamic>).length,
+  });
+  await _cacheSummary(generation, await generation.stat(), summary);
 }
 
-Future<void> _writeSnapshot(String path, Map<String, dynamic> snapshot,
+Future<File> _writeSnapshot(String path, Map<String, dynamic> snapshot,
     void Function(Map<String, dynamic>) validate) async {
   final directory = Directory(path);
   await directory.create(recursive: true);
@@ -173,4 +232,5 @@ Future<void> _writeSnapshot(String path, Map<String, dynamic> snapshot,
     } on RangeError { continue;
     } on FileSystemException { continue; }
   }
+  return output;
 }

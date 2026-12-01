@@ -16,7 +16,7 @@ class _LibraryRepository extends LocalRepository {
   bool failSave = false;
   final documents = [sampleDocument()];
   @override
-  Future<List<AppDocument>> recent() async => documents;
+  Future<List<DocumentSummary>> recent() async => documents.map(DocumentSummary.fromDocument).toList();
   @override
   Future<LibraryFolders> loadFolders() async => folders;
   @override

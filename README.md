@@ -255,6 +255,7 @@ documents/<full PDF SHA-256>/
   source.pdf                       unchanged imported snapshot
   notes-<generation>.json           committed annotation snapshot
   notes-<previous-generation>.json  recovery generations
+  library-summary.json             rebuildable metadata cache
 ```
 
 Files are streamed into app storage and fingerprinted in an isolate. Importing identical
@@ -267,6 +268,17 @@ Save payloads are encoded and written off the UI thread, flushed, then renamed t
 generation. The current save and two valid predecessors are retained. Incomplete `.part`
 files are ignored; damaged completed saves are preserved and recovery is reported.
 Do not run two copies of the app against the same library: multi-process editing is not supported.
+
+The library keeps only document summaries (name, page count, stroke count and modified
+date) in memory. Each document has a small, checksummed metadata cache tied to its
+latest note generation, file size and modification time. Startup reads these summaries
+without decoding handwriting; missing, damaged or stale caches are rebuilt from notes
+in a worker isolate. Existing libraries build caches on their first launch after this
+update. Cache writes follow committed note saves, and cache failures do not fail those
+saves. Returning from the editor updates the affected entry without rescanning the library.
+Full note checksums and recovery are still checked when opening a document. Metadata
+freshness checks are not a full integrity scan: content changes that preserve both size
+and modification time are detected on open.
 
 Saves are scheduled 450 ms after a completed edit, and flushed on focus loss, document close,
 and cancellable normal app exit. Force-kill, power loss, or an OS termination without a callback
@@ -361,6 +373,13 @@ navigation frames; first exposure, large scale rebases, and settling still raste
 Pixel comparisons cover saved-ink opacity, edits, erasing, undo/redo, zoom, DPR, and expanded
 note coordinates, including surfaces beyond the raster budget and fractional DPI/zoom.
 Scroll regressions verify retained PDF/note ink caches, including vector fallbacks.
+
+Run `flutter test tool/library_load_benchmark_test.dart --reporter expanded` to compare
+loading full documents with reading persisted summaries for 10, 50 and 100 documents
+(200 strokes and 12,800 points per document). This is a local repository benchmark with
+warm filesystem caches, not a measurement of native application launch or target-device
+storage. Repository and widget tests cover cache migration/repair, interrupted metadata
+updates, note recovery, failed saves, and returning to the library without rescanning.
 
 The predictor uses our own conservative velocity extrapolation, informed by
 [Windows Ink's adaptive prediction horizon](https://learn.microsoft.com/en-us/uwp/api/windows.ui.input.inking.inkmodelerattributes.predictiontime?view=winrt-26100).
